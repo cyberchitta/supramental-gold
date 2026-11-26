@@ -51,8 +51,16 @@ export function stripMarkup(body) {
     .join('');
 }
 
+// Footnotes are apparatus a reader dips into, like a folded section: the
+// house markdown library renders `[^label]` references and `[^label]: …`
+// definitions (with their indented continuation lines), and neither counts.
+export function stripFootnotes(body) {
+  return body.replace(/^\[\^[^\]\n]+\]:.*(?:\n(?: {4}|\t).*)*\n?/gm, '').replace(/\[\^[^\]\n]+\]/g, '');
+}
+
+// contract: test/build-helpers.test.js "calculateReadingTime"
 export function calculateReadingTime(text) {
-  const words = stripTableSyntax(stripMarkup(text)).trim().split(/\s+/).filter(Boolean);
+  const words = stripTableSyntax(stripMarkup(stripFootnotes(text))).trim().split(/\s+/).filter(Boolean);
   return Math.ceil(words.length / WORDS_PER_MINUTE);
 }
 
@@ -62,7 +70,32 @@ export function stripNonReadingSections(body) {
   return out;
 }
 
+// A page can name reference sections in frontmatter: `nonReadingSections`, and
+// `foldSections`, which also collapse into a <details> in the HTML (see
+// helpers.foldSections). Both stay on the page and in llms.txt; neither counts.
+export function referenceSections(data) {
+  return [...new Set([...(data?.nonReadingSections ?? []), ...(data?.foldSections ?? [])])];
+}
+
+// Drops each `## <title>` section named in `titles`, up to the next `##`.
+export function stripNamedSections(body, titles) {
+  const skip = new Set(titles.map((t) => t.trim()));
+  const out = [];
+  let skipping = false;
+  for (const line of body.split('\n')) {
+    const heading = line.match(/^##\s+(.+?)\s*$/);
+    if (heading) skipping = skip.has(heading[1].trim());
+    if (!skipping) out.push(line);
+  }
+  return out.join('\n');
+}
+
+// contract: test/build-helpers.test.js "readingTime"
+export function readingTime(body, data) {
+  return calculateReadingTime(stripNamedSections(stripNonReadingSections(body), referenceSections(data)));
+}
+
 export function readingTimeForFile(absPath) {
-  const { content } = matter(readFileSync(absPath, 'utf8'));
-  return calculateReadingTime(stripNonReadingSections(content));
+  const { content, data } = matter(readFileSync(absPath, 'utf8'));
+  return readingTime(content, data);
 }
